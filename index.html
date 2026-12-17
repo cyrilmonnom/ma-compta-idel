@@ -319,11 +319,17 @@ const CONN = { url: API_URL || store.get('mc_url') || '', pw: store.get('mc_pw')
 function api(fn, ...args) {
   if (IS_GAS) return new Promise((res, rej) => google.script.run.withSuccessHandler(res).withFailureHandler(rej)[fn](...args));
   if (DEMO) return new Promise(res => setTimeout(() => res(fn === 'getAll' ? Demo.getAll() : { ok: true }), fn === 'getAll' ? 150 : 900));
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl && setTimeout(() => ctrl.abort(), 60000); // 60 s maximum
   return fetch(CONN.url, {
-    method: 'POST', redirect: 'follow',
+    method: 'POST', redirect: 'follow', signal: ctrl ? ctrl.signal : undefined,
     headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // évite la vérification préalable CORS
     body: JSON.stringify({ pw: CONN.pw, fn, args })
-  }).catch(() => { throw new Error('Connexion impossible : vérifiez votre réseau ou l’adresse du script.'); })
+  }).catch(e => {
+    throw new Error(e && e.name === 'AbortError'
+      ? 'Le script Google ne répond pas (60 s). Vérifiez dans Apps Script > Exécutions s’il y a une erreur.'
+      : 'Connexion impossible : vérifiez votre réseau ou l’adresse du script.');
+  }).finally(() => timer && clearTimeout(timer))
     .then(r => r.json().catch(() => { throw new Error('Réponse inattendue du script : vérifiez son adresse et son déploiement (accès « Tout le monde »).'); }))
     .then(r => { if (!r.ok) { const e = new Error(r.error || 'Erreur'); e.code = r.code; throw e; } return r.data; });
 }
@@ -1337,11 +1343,16 @@ function showLogin(msg) {
     if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(CONN.url)) return showErr('L’adresse doit commencer par https://script.google.com/ et se terminer par /exec (pas /dev).');
     $('#loginErr').classList.add('hidden');
     btn.disabled = true; btn.textContent = 'Connexion…';
+    const t0 = Date.now(), tick = setInterval(() => {
+      const sec = Math.round((Date.now() - t0) / 1000);
+      if (sec >= 5) btn.textContent = `Connexion… ${sec} s (le premier démarrage peut être lent)`;
+    }, 1000);
     try {
       const d = await api('getAll');
       store.del('mc_pw'); store.set('mc_url', CONN.url, true); store.set('mc_pw', CONN.pw, f.remember.checked);
-      el.remove(); load(d);
+      clearInterval(tick); el.remove(); load(d);
     } catch (err) {
+      clearInterval(tick);
       btn.disabled = false; btn.textContent = 'Se connecter';
       showErr(err.code === 'auth' ? 'Mot de passe incorrect (ou mot de passe pas encore défini avec « definirMotDePasse »).' : errMsg(err));
     }
