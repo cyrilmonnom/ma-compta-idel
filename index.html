@@ -255,6 +255,8 @@ html,body{overscroll-behavior-y:contain}
 .login-chk{display:flex;gap:8px;align-items:center;font-weight:500;color:var(--text);font-size:.88rem;margin:0}
 .login-chk input{width:18px;height:18px;accent-color:var(--primary)}
 .login .btn{width:100%;padding:12px}
+.login-info{background:color-mix(in srgb,var(--primary) 10%,transparent);color:var(--primary);padding:10px 12px;border-radius:10px;font-size:.85rem;font-weight:600;text-align:center}
+.btn-spin{width:16px;height:16px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;display:inline-block;animation:spin .8s linear infinite}
 .demo{background:#fef3c7;color:#92400e;text-align:center;font-size:.85rem;padding:6px}
 </style>
 </head>
@@ -1080,7 +1082,18 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#confi
 function load(d) {
   Object.assign(S, d); updateBounds(); render();
   store.set('mc_look', JSON.stringify({ titre: S.settings.titre, couleur: S.settings.couleur }), true);
+  saveCache();
 }
+/* Copie locale des données : affichage instantané au prochain lancement, puis actualisation.
+   Gardée sur l'appareil seulement si « Rester connecté » est coché. */
+function saveCache() {
+  if (IS_GAS || DEMO) return;
+  const durable = (() => { try { return !!localStorage.getItem('mc_pw'); } catch (e) { return false; } })();
+  const d = { settings: S.settings, mois: S.mois, ca: S.ca, frais: S.frais, categories: S.categories,
+    activites: S.activites, libellesCA: S.libellesCA, url: S.url, bornes: S.bornes };
+  store.del('mc_cache'); store.set('mc_cache', JSON.stringify(d), durable);
+}
+let _cacheT; function saveCacheSoon() { clearTimeout(_cacheT); _cacheT = setTimeout(saveCache, 400); }
 
 /* ===== Enregistrement en arrière-plan =====
    L'écran est mis à jour immédiatement ; les écritures dans le Google Sheets
@@ -1089,7 +1102,7 @@ function load(d) {
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
 const sync = { p: Promise.resolve(), n: 0, failed: false, t: 0 };
 function commit(apply, fn, args, msg) {
-  apply(); render(); if (msg) toast(msg);
+  apply(); render(); saveCacheSoon(); if (msg) toast(msg);
   sync.n++; syncBadge();
   sync.p = sync.p
     .then(() => api(fn, ...args))
@@ -1342,23 +1355,20 @@ function showLogin(msg) {
     const showErr = m => { const x = $('#loginErr'); x.textContent = m; x.classList.remove('hidden'); };
     if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(CONN.url)) return showErr('L’adresse doit commencer par https://script.google.com/ et se terminer par /exec (pas /dev).');
     $('#loginErr').classList.add('hidden');
-    btn.disabled = true; btn.textContent = 'Connexion…';
-    const t0 = Date.now(), tick = setInterval(() => {
-      const sec = Math.round((Date.now() - t0) / 1000);
-      if (sec >= 5) btn.textContent = `Connexion… ${sec} s (le premier démarrage peut être lent)`;
-    }, 1000);
+    btn.disabled = true; btn.innerHTML = '<span class="btn-spin"></span> Chargement de vos données…';
+    const tick = setTimeout(() => { const x = $('#loginErr'); x.className = 'login-info'; x.textContent = 'Premier chargement : le serveur Google démarre, cela peut prendre quelques secondes.'; }, 3000);
     try {
       const d = await api('getAll');
       store.del('mc_pw'); store.set('mc_url', CONN.url, true); store.set('mc_pw', CONN.pw, f.remember.checked);
-      clearInterval(tick); el.remove(); load(d);
+      clearTimeout(tick); el.remove(); load(d);
     } catch (err) {
-      clearInterval(tick);
+      clearTimeout(tick); $('#loginErr').className = 'login-err';
       btn.disabled = false; btn.textContent = 'Se connecter';
       showErr(err.code === 'auth' ? 'Mot de passe incorrect (ou mot de passe pas encore défini avec « definirMotDePasse »).' : errMsg(err));
     }
   };
 }
-function logout() { store.del('mc_pw'); CONN.pw = ''; location.reload(); }
+function logout() { store.del('mc_pw'); store.del('mc_cache'); CONN.pw = ''; location.reload(); }
 $('#mLogout').onclick = () => { closeDrawer(); logout(); };
 
 /* ================= Démarrage ================= */
@@ -1370,8 +1380,20 @@ if (IS_GAS || DEMO) {
 } else if (!CONN.url || !CONN.pw) {
   showLogin();
 } else {
-  api('getAll').then(d => { load(d); $('#loading').remove(); })
-    .catch(e => showLogin(e.code === 'auth' ? 'Mot de passe incorrect ou modifié : reconnectez-vous.' : errMsg(e)));
+  let cached = null; try { cached = JSON.parse(store.get('mc_cache') || 'null'); } catch (e) {}
+  if (cached && cached.settings) {
+    // Affichage immédiat des dernières données connues, puis actualisation en arrière-plan
+    load(cached); $('#loading').remove();
+    const b = $('#sync'); b.textContent = '⟳ Actualisation…'; b.className = 'sync on';
+    api('getAll').then(d => sync.p.then(() => { if (!sync.n) load(d); syncBadge(); }))
+      .catch(e => {
+        if (e.code === 'auth') return showLogin('Mot de passe incorrect ou modifié : reconnectez-vous.');
+        b.className = 'sync'; toast('Hors ligne : données du dernier chargement affichées', true);
+      });
+  } else {
+    api('getAll').then(d => { load(d); $('#loading').remove(); })
+      .catch(e => showLogin(e.code === 'auth' ? 'Mot de passe incorrect ou modifié : reconnectez-vous.' : errMsg(e)));
+  }
 }
 </script>
 </body>
