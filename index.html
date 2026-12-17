@@ -160,7 +160,7 @@ td.b{font-weight:700}
 .check{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
 .check input{width:18px;height:18px;accent-color:var(--primary)}
 
-.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:12px 18px;border-radius:12px;z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.3);font-weight:500;animation:pop .2s}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:12px 18px;border-radius:12px;z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.3);font-weight:500;animation:pop .2s;z-index:95}
 .toast.err{background:var(--danger)}
 .loading{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:70}
 .spinner{width:42px;height:42px;border:4px solid var(--border);border-top-color:var(--primary);border-radius:50%;animation:spin .8s linear infinite}
@@ -300,11 +300,12 @@ html,body{overscroll-behavior-y:contain}
 <div id="modalRoot"></div>
 <div id="confirmRoot"></div>
 
+<script src="config.js"></script>
 <script>
 /* ================= Accès aux données ================= */
-/* Adresse du script Google (déploiement « Application Web », se termine par /exec).
-   Vous pouvez la coller ici ; sinon l'application la demande au premier lancement. */
-const API_URL = '';
+/* Adresse du script Google : lue dans le fichier config.js (sur GitHub).
+   Si elle n'y est pas renseignée, l'application la demande au premier lancement. */
+const API_URL = ((window.APP_CONFIG && window.APP_CONFIG.apiUrl) || '').trim().replace(/^COLLEZ.*$/i, '');
 
 const IS_GAS = typeof google !== 'undefined' && google.script && google.script.run;
 const DEMO = !IS_GAS && /[?&]demo\b/.test(location.search);
@@ -1320,7 +1321,7 @@ function showLogin(msg) {
   el.innerHTML = `<form class="login-card" id="loginForm" autocomplete="on">
     <div class="login-ic">${nurseSVG(color)}</div>
     <h1>${esc(look.titre || 'Ma compta')}</h1>
-    ${msg ? `<div class="login-err">${esc(msg)}</div>` : ''}
+    <div class="login-err ${msg ? '' : 'hidden'}" id="loginErr">${esc(msg || '')}</div>
     <div class="${API_URL ? 'hidden' : ''}"><label>Adresse du script Google <span style="font-weight:400">(se termine par /exec)</span></label>
       <input name="url" type="url" required placeholder="https://script.google.com/macros/s/…/exec" value="${esc(CONN.url)}"></div>
     <div><label>Mot de passe</label><input name="pw" type="password" required autocomplete="current-password" autofocus></div>
@@ -1332,7 +1333,9 @@ function showLogin(msg) {
     e.preventDefault();
     const f = e.target, btn = $('#loginBtn');
     CONN.url = (API_URL || f.url.value).trim(); CONN.pw = f.pw.value;
-    if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(CONN.url)) return toast('L’adresse doit commencer par https://script.google.com/ et se terminer par /exec', true);
+    const showErr = m => { const x = $('#loginErr'); x.textContent = m; x.classList.remove('hidden'); };
+    if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(CONN.url)) return showErr('L’adresse doit commencer par https://script.google.com/ et se terminer par /exec (pas /dev).');
+    $('#loginErr').classList.add('hidden');
     btn.disabled = true; btn.textContent = 'Connexion…';
     try {
       const d = await api('getAll');
@@ -1340,7 +1343,7 @@ function showLogin(msg) {
       el.remove(); load(d);
     } catch (err) {
       btn.disabled = false; btn.textContent = 'Se connecter';
-      toast(err.code === 'auth' ? 'Mot de passe incorrect' : errMsg(err), true);
+      showErr(err.code === 'auth' ? 'Mot de passe incorrect (ou mot de passe pas encore défini avec « definirMotDePasse »).' : errMsg(err));
     }
   };
 }
